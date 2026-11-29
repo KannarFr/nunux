@@ -31,6 +31,7 @@
 # Docker containers an agent starts (testcontainers) run in docker's own cgroup, outside the slice.
 # Java 21 is forced: ocean's default JDK (27) is too new for sbt/Play.
 # The copy is tar over ssh (no rsync on lagoon): files deleted here stay there.
+# Each sync also deletes, on ocean, the copies' target/ dirs untouched for $OCEAN_PRUNE_DAYS days (7).
 set -euo pipefail
 
 MAX_AGENTS=3                # 16G does not hold more Rust builds
@@ -38,6 +39,7 @@ MAX_LOAD_PER_CORE=0.6       # 75 % of the 80 % allowed
 MIN_SLICE_FREE_GB=6
 MAX_MEM_PRESSURE=10         # /proc/pressure/memory "full avg60", %
 QUEUE_MAX=${OCEAN_QUEUE_MAX:-7200}
+PRUNE_DAYS=${OCEAN_PRUNE_DAYS:-7}   # target/ dirs untouched this long are deleted at each sync
 SLICE=ocean-agents.slice
 SLICE_UNIT='[Unit]
 Description=ocean-run agents and exec commands: 80 % of ocean and 16G in total (nunux bin/ocean-run)
@@ -81,6 +83,32 @@ sync() {
 	ssh ocean "mkdir -p ~/$(printf %q "$remote")"
 	(cd "$top" && git ls-files -co --exclude-standard -z | tar --null -T - -czf - 2>/dev/null) |
 		ssh ocean "tar -xzf - -C ~/$(printf %q "$remote")"
+	prune_targets
+}
+
+# The copies' cargo target/ dirs are never cleaned by anyone else: on 2026-11-28 ~430G of them filled
+# ocean's 477G SSD, and mosquitto and Home Assistant's recorder stopped. So each sync deletes, in the
+# background on ocean, the ~/git/*/target and ~/git/*/*/target untouched for PRUNE_DAYS days, except the
+# repo being synced and those an active agent runs in. A second prune while one runs is a no-op.
+prune_targets() {
+	ssh ocean bash -s -- "$PRUNE_DAYS" "$remote" <<'EOF' || true
+days=$1 keep=$HOME/$2
+busy=("$keep")
+for u in $(systemctl --user list-units --state=active,activating --no-legend --plain 'ocean-agent-*' | awk '{print $1}'); do
+	id=${u#ocean-agent-}; id=${id%.service}
+	d=$(cat ~/.ocean/runs/"$id"/dir 2>/dev/null) && busy+=("${d/#\~/$HOME}")
+done
+victims=()
+for t in ~/git/*/target ~/git/*/*/target; do
+	[[ -d "$t" ]] || continue
+	repo=${t%/target}
+	for b in "${busy[@]}"; do [[ "$b/" == "$repo/"* ]] && continue 2; done
+	[[ -z "$(find "$t" -maxdepth 2 -newermt "-$days days" -print -quit 2>/dev/null)" ]] && victims+=("$t")
+done
+((${#victims[@]})) || exit 0
+systemd-run --user --quiet --collect --unit=ocean-prune-targets nice -n 19 rm -rf -- "${victims[@]}" 2>/dev/null
+echo "ocean-run: pruning ${#victims[@]} target/ dirs untouched for ${days} days" >&2
+EOF
 }
 
 # Remote check, and with an id the reservation too (creates ~/.ocean/runs/<id>/admitted). Without one,
@@ -182,5 +210,5 @@ case "${1:-}" in
 	ls)
 		ssh ocean 'for d in ~/.ocean/runs/*/; do [ -d "$d" ] || continue; id=$(basename "$d"); [ -f "$d/dir" ] || continue; if [ -f "$d/rc" ]; then st="exit $(cat "$d/rc")"; elif systemctl --user is-active -q "ocean-agent-$id"; then st=running; else st=died; fi; printf "%s\t%s\t%s\n" "$id" "$st" "$(cat "$d/dir")"; done'
 		;;
-	*) sed -n '2,33p' "$0"; exit 2 ;;
+	*) sed -n '2,34p' "$0"; exit 2 ;;
 esac
