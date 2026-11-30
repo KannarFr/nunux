@@ -7,9 +7,9 @@
 #                               to ocean:~/<same path relative to $HOME>
 #   ocean-run exec '<command>'  sync, then run the command there, in the same subdirectory
 #   ocean-run run [--wait] -    sync, then start a headless Claude agent there on the brief read from
-#                               stdin, in the same subdirectory, on a Claude subscription borrowed from the
-#                               team registry (`aisub run --provider claude`); prints the run id, or with
-#                               --wait waits and prints the agent's final answer
+#                               stdin, in the same subdirectory, on the user's own Claude subscription (the
+#                               `claude setup-token` in ocean's ~/.config/anthropic/api-key); prints the run
+#                               id, or with --wait waits and prints the agent's final answer
 #   ocean-run wait <id>         wait for a run, then print its answer (exit = the agent's exit code)
 #   ocean-run result <id>       print a finished run's answer
 #   ocean-run ls                list the runs and their state
@@ -194,7 +194,7 @@ case "${1:-}" in
 			--slice=$SLICE -p Nice=10 --working-directory=\$PWD \
 			-E JAVA_HOME=$jdk -E PATH=$jdk/bin:\$HOME/.local/bin:\$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
 			-E HOME=\$HOME -E TMPDIR=\$d/tmp -E CARGO_BUILD_JOBS=$jobs -E RUST_TEST_THREADS=$jobs \
-			bash -c \"\$HOME/.local/bin/aisub run --provider claude --job ocean-agent -- /usr/bin/claude -p --permission-mode bypassPermissions <\$d/brief >\$d/out 2>\$d/err; echo \\\$? >\$d/rc\""
+			bash -c \"CLAUDE_CODE_OAUTH_TOKEN=\\\$(tr -d '[:space:]' <\$HOME/.config/anthropic/api-key) && export CLAUDE_CODE_OAUTH_TOKEN && /usr/bin/claude -p --permission-mode bypassPermissions <\$d/brief >\$d/out 2>\$d/err; echo \\\$? >\$d/rc\""
 		echo "$id"
 		((wait)) && exec "$0" wait "$id"
 		;;
