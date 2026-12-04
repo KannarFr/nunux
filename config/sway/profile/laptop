@@ -21,3 +21,7 @@ exec_always kanshictl reload
 exec systemctl --user start battery-watch.service
 
 # Waybar layout: the default, config.jsonc (set in config/sway/config).
+
+# Myle Desktop (the AppImage updates itself in place, so the path stays): tray
+# only, the window opens from it. sway does not run ~/.config/autostart.
+exec ~/Applications/Myle_Desktop.AppImage --background
