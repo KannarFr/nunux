@@ -74,8 +74,9 @@ set $up k
 set $right l
 # Your preferred terminal emulator
 set $term germinal
-# Your preferred application launcher
-set $menu bemenu-run -l 15 -H 30 --fn "JetBrainsMono Nerd Font 11"
+# Your preferred application launcher. sway's own PATH has no ~/.local/bin
+# (myle-desktop, uv…), so bemenu-run and what it starts get it here.
+set $menu env PATH="$HOME/.local/bin:$PATH" bemenu-run -l 15 -H 30 --fn "JetBrainsMono Nerd Font 11"
 
 ### Output configuration
 #
