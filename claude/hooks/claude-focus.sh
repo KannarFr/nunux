@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # $mod+g target: jump to the tmux pane of the most-recently-waiting Claude or
-# most-recently-finished Codex turn.
+# most-recently-finished Codex turn, or Thunderbird when the newest pending
+# notification is the hourly /gitlab-mail one (bin/gitlab-mail-notify, whose
+# 1-line state file is gitlab-mail-notify.id).
 #
 # Reads the per-pane state files Claude and Codex notification hooks write (3 lines:
 # notification id, sway con_id, tmux pane), one per pane that currently has a
@@ -21,7 +23,15 @@ ensure_swaysock   # sway's own bindsym env is fine; a manual run's may be stale
 tree="$(timeout "$SWAY_PROBE_TIMEOUT" swaymsg -t get_tree 2>/dev/null)"
 
 state="" id="" con="" pane=""
-for f in $(ls -t "$dir"/claude-notify-*.id "$dir"/codex-notify-*.id 2>/dev/null); do
+for f in $(ls -t "$dir"/claude-notify-*.id "$dir"/codex-notify-*.id \
+                 "$dir"/gitlab-mail-notify.id 2>/dev/null); do
+  if [ "${f##*/}" = gitlab-mail-notify.id ]; then
+    read -r fid < "$f"
+    "$HOME/git/kannar/nunux/bin/thunderbird-focus"
+    close_noti "$fid"   # its detached notifier then removes the state file
+    rm -f "$f"
+    exit 0
+  fi
   { read -r fid; read -r fcon; read -r fpane; } < "$f"
   # Still focusable? Either the pane still has a window (survives a terminal
   # restart, which changes the con_id), or the recorded con_id is still in the

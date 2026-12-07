@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# gitlab-mail-notify BEFORE AFTER — after an hourly /gitlab-mail run
+# (bin/gitlab-mail-hourly), show ONE notification « GitLab : BEFORE non lus →
+# AFTER », replacing the previous run's. Clicking it, or $mod+g
+# (claude/hooks/claude-focus.sh) while it is pending, runs bin/thunderbird-focus.
+#
+# Same pattern as claude-waiting-notify.sh: notify-send --print-id blocks until
+# the notification closes, so the waiting part runs detached (setsid) and this
+# script returns at once. The state file holds the notification id; it exists
+# while the notification is pending, which is what claude-focus.sh looks for.
+set -u
+before="${1:-?}" after="${2:-?}"
+state="${XDG_RUNTIME_DIR:-/tmp}/gitlab-mail-notify.id"
+bin="$(dirname "$(readlink -f "$0")")"
+
+if [ "${GITLAB_MAIL_NOTIFY_DETACHED:-}" != 1 ]; then
+	GITLAB_MAIL_NOTIFY_DETACHED=1 setsid -f "$0" "$before" "$after" >/dev/null 2>&1
+	exit 0
+fi
+
+marked=""
+case "$before$after" in *[!0-9]*) ;; *) marked=" ($((before - after)) marqués lus)" ;; esac
+
+prev=""; [ -f "$state" ] && read -r prev < "$state"
+args=(--app-name=gitlab-mail --urgency=normal --expire-time=0 --print-id
+      --action="default=Ouvrir Thunderbird")
+[ -n "$prev" ] && args+=(--replace-id "$prev")
+
+exec 3< <(notify-send "${args[@]}" "GitLab : $before non lus → $after$marked" 2>/dev/null)
+id=""; read -r id <&3
+[ -n "$id" ] && printf '%s\n' "$id" > "$state"
+action=""; read -r action <&3   # blocks until the notification closes
+exec 3<&-
+
+# Replaced by the next run: that run owns the state file now.
+cur=""; [ -f "$state" ] && read -r cur < "$state"
+[ "$cur" = "$id" ] && rm -f "$state"
+
+[ -n "$action" ] && "$bin/thunderbird-focus"
+exit 0

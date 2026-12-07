@@ -2,9 +2,17 @@
 # Hourly /gitlab-mail triage: a headless Claude marks read the GitLab
 # notification mails that don't need kannar (the rule lives in the skill,
 # ~/.claude/skills/gitlab-mail/SKILL.md). Fired by gitlab-mail-hourly.timer.
-# Skips quietly (exit 0) when offline or when Claude can't run (not logged in,
-# usage limit): the next hour retries. Output goes to the journal:
+# Claude runs on a subscription borrowed from the team registry (`aisub run
+# --provider claude`, since 2026-12-07: the interactive login's weekly quota
+# kept running out); when aisub fails, the interactive login is tried once.
+# Skips quietly (exit 0) when offline or when Claude can't run: the next hour
+# retries. After a run that found unread mails, one notification says how many
+# were unread before and after (bin/gitlab-mail-notify; clicking it or $mod+g
+# opens Thunderbird). Output goes to the journal:
 #   journalctl --user -u gitlab-mail-hourly.service -e
+
+# The user manager's PATH is /usr/local/bin:/usr/bin; aisub is a cargo install.
+PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 skill="$HOME/.claude/skills/gitlab-mail"
 [ -f "$skill/SKILL.md" ] || { echo "no gitlab-mail skill, skipping"; exit 0; }
@@ -16,9 +24,38 @@ work="$XDG_RUNTIME_DIR/gitlab-mail"
 mkdir -p "$work"
 cd "$skill" || exit 0
 
-CLAUDE_NO_NOTIFY=1 claude -p --model sonnet \
-	--allowedTools "Bash(python3 fetch.py:*)" "Bash(python3 mark.py:*)" "Read" \
-	-- "/gitlab-mail
-Run unattended: put threads.json at $work/threads.json, run the scripts from the current directory, apply the rule without asking, and end with the summary (marked count and keep list)." \
-	|| echo "claude failed (exit $?), skipping until next hour"
+# Unread count of INBOX/GitLab, read-only (empty on an IMAP error).
+unread() {
+	timeout 60 python3 -c 'from gmail_imap import connect
+m = connect(readonly=True)
+print(len(m.uid("SEARCH", None, "UNSEEN")[1][0].split()))
+m.logout()' 2>/dev/null
+}
+
+before="$(unread)"
+[ "$before" = 0 ] && { echo "0 unread, nothing to do"; exit 0; }
+
+prompt="/gitlab-mail
+Run unattended: put threads.json at $work/threads.json, run the scripts from the current directory, apply the rule without asking, and end with the summary (marked count and keep list)."
+triage() {
+	CLAUDE_NO_NOTIFY=1 "$@" claude -p --model sonnet \
+		--allowedTools "Bash(python3 fetch.py:*)" "Bash(python3 mark.py:*)" "Read" \
+		-- "$prompt"
+}
+
+if ! command -v aisub >/dev/null; then
+	echo "aisub not found, using the interactive login"
+	triage env || { echo "claude failed (exit $?), skipping until next hour"; exit 0; }
+elif triage aisub run --provider claude --job gitlab-mail --; then
+	:
+elif echo "aisub failed (exit $?), trying the interactive login" && triage env; then
+	:
+else
+	echo "claude failed (exit $?), skipping until next hour"
+	exit 0
+fi
+
+after="$(unread)"
+echo "unread: ${before:-?} -> ${after:-?}"
+"$HOME/git/kannar/nunux/bin/gitlab-mail-notify" "${before:-?}" "${after:-?}"
 exit 0

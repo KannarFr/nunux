@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Focus Thunderbird's window; if it has none, start it on workspace 3 (it
+# reopens its last folder, Local Folders/Unread). Used by gitlab-mail-notify
+# (click) and claude-focus.sh ($mod+g while a /gitlab-mail notification is up).
+set -u
+. "$HOME/.claude/hooks/claude-focus-lib.sh"
+ensure_swaysock || exit 0
+
+match='[app_id="^(org\.mozilla\.Thunderbird|thunderbird)$"]'
+if timeout "$SWAY_PROBE_TIMEOUT" swaymsg -t get_tree 2>/dev/null \
+     | jq -e 'any(.. | objects; (.app_id? // "") | test("^(org\\.mozilla\\.Thunderbird|thunderbird)$"))' >/dev/null; then
+	timeout "$SWAY_PROBE_TIMEOUT" swaymsg "$match focus" >/dev/null 2>&1
+else
+	# sway puts a window on the workspace its exec ran from.
+	timeout "$SWAY_PROBE_TIMEOUT" swaymsg 'workspace number 3; exec thunderbird -mail' >/dev/null 2>&1
+fi
