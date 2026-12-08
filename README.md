@@ -27,7 +27,8 @@ Two entry points:
 
 - **`bootstrap.sh`** — full setup on a bare Arch install: installs packages,
   links dotfiles (calls `apply.sh`), sets the login shell, enables services,
-  bootstraps Vim plugins. Idempotent; re-runnable. This is what you want on a
+  bootstraps Vim plugins, installs rustup with rust-analyzer, clippy and
+  rustfmt. Idempotent; re-runnable. This is what you want on a
   new laptop.
 - **`apply.sh`** — just the dotfile symlinks (a subset of the above), for when
   the system is already set up and you only want the configs.

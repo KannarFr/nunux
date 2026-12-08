@@ -208,7 +208,27 @@ tpm="$HOME/.tmux/plugins/tpm"
 "$tpm/bin/install_plugins" >/dev/null 2>&1 && echo "  plugins installed" \
   || warn "open tmux and press 'prefix + I' to install plugins by hand"
 
-# 12. manual checklist ------------------------------------------------------
+# 12. Rust toolchain (rustup) ------------------------------------------------
+# rustup from rustup.rs into ~/.cargo, not pacman's `rust`/`rustup`: zshrc puts
+# ~/.cargo/bin first so rust-toolchain.toml pins win. rust-analyzer is a rustup
+# component: without it ~/.cargo/bin/rust-analyzer is a bare proxy that fails
+# ("Unknown binary 'rust-analyzer'"), and Claude Code's rust-analyzer-lsp plugin
+# cannot start. A pinned toolchain needs it too: list it under `components` in
+# that repo's rust-toolchain.toml, or `rustup component add rust-analyzer
+# --toolchain <x>`.
+say "Rust toolchain (rustup + rust-analyzer, clippy, rustfmt)"
+if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --no-modify-path --default-toolchain stable --profile default \
+    || warn "rustup install failed — see https://rustup.rs"
+fi
+if [ -x "$HOME/.cargo/bin/rustup" ]; then
+  "$HOME/.cargo/bin/rustup" component add rust-analyzer clippy rustfmt \
+    && echo "  stable: rust-analyzer clippy rustfmt" \
+    || warn "run 'rustup component add rust-analyzer clippy rustfmt' by hand"
+fi
+
+# 13. manual checklist ------------------------------------------------------
 say "Done — remaining MANUAL steps (host-/secret-specific, not automated):"
 cat <<'EOF'
 
