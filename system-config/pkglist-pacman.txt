@@ -159,6 +159,7 @@ ttf-roboto
 ttf-ubuntu-font-family
 unzip
 usbguard
+usbmuxd
 usbutils
 valkey
 vault
