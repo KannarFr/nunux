@@ -37,6 +37,8 @@
 #   ws1 clean [-n] [--force]      delete finished runs and the repo copies they left behind
 #       -n          show what would go, delete nothing
 #       --force     also delete copies whose changes are not on the laptop
+#   ws1 keep | unkeep             mark the current repo's copy so clean never deletes it (a
+#                                 build cache worth keeping), or lift the mark; list in ~/.ws1/keep
 #   ws1 unlock | lock             open and mount, or unmount and close, kannar's home
 #   ws1 sh [command]              ssh as kannar
 set -euo pipefail
@@ -45,6 +47,7 @@ HOST=ws1
 KEY="${XDG_DATA_HOME:-$HOME/.local/share}/ws1-home.key"
 RHOME=/home/kannar
 RUNS=.ws1/runs                      # under kannar's home
+KEEP=.ws1/keep                      # copies clean never deletes, one path per line, under kannar's home
 CLAUDE=$RHOME/.local/bin/claude
 # Agents run on the user's own Claude subscription, with the `claude setup-token` in ws1's
 # ~/.config/anthropic/api-key (mode 600; since 2026-12-01, the registry had no subscription open to this
@@ -273,6 +276,19 @@ diff_remote() {
 }
 
 # Remote copy -> the laptop path it was synced from (inverse of remote_paths).
+# ws1 keep | unkeep: add or remove the current repo's copy in the keep list.
+keep() {
+	remote_paths
+	local q; q=$(printf '%q' "$REMOTE_TOP")
+	if [[ "${1:-keep}" == keep ]]; then
+		u "mkdir -p ${KEEP%/*} && touch $KEEP && { grep -qxF $q $KEEP || echo $q >>$KEEP; }"
+		echo "keep  $REMOTE_TOP"
+	else
+		u "[ ! -f $KEEP ] || { grep -vxF $q $KEEP >$KEEP.new; mv $KEEP.new $KEEP; }"
+		echo "unkeep $REMOTE_TOP"
+	fi
+}
+
 local_path() {
 	case "$1" in
 		"$RHOME"/root/*) printf '%s\n' "${1#"$RHOME"/root}" ;;
@@ -307,6 +323,7 @@ clean() {
 	# path <TAB> 1 if it has changes since the sync <TAB> 1 if an agent runs in it
 	# <TAB> 1 if synced in the last 10 minutes (a sync then run --no-sync leaves a
 	# window where the copy has no agent yet: another session's clean must not take it)
+	# <TAB> 1 if marked with ws1 keep
 	local copies
 	copies=$(u "running=\$(cd $RUNS 2>/dev/null && for d in */; do d=\${d%/}; [ -f \$d/rc ] || cat \$d/dir; done)
 		find $RHOME -name .ws1-manifest -not -path '*/target/*' -not -path '*/node_modules/*' 2>/dev/null \
@@ -316,15 +333,17 @@ clean() {
 			if git -C \"\$d\" diff --quiet ws1-sync 2>/dev/null; then ch=0; else ch=1; fi
 			busy=0; for r in \$running; do case \"\$r\" in \"\$d\"/*|\"\$d\") busy=1 ;; esac; done
 			fresh=0; [ -n \"\$(find \"\$m\" -mmin -10)\" ] && fresh=1
-			printf '%s\t%s\t%s\t%s\n' \"\$d\" \$ch \$busy \$fresh
+			mark=0; grep -qxF \"\$d\" $KEEP 2>/dev/null && mark=1
+			printf '%s\t%s\t%s\t%s\t%s\n' \"\$d\" \$ch \$busy \$fresh \$mark
 		done; true")
 
-	local d ch busy fresh kept=() gone=() why lp k
-	while IFS=$'\t' read -r d ch busy fresh; do
+	local d ch busy fresh mark kept=() gone=() why lp k
+	while IFS=$'\t' read -r d ch busy fresh mark; do
 		[[ -n "$d" ]] || continue
 		why=
 		for k in "${kept[@]}"; do [[ "$k" == "$d"/* ]] && { why="holds a kept copy"; break; }; done
-		if [[ -z "$why" && "$busy" == 1 ]]; then why="agent running"
+		if [[ -z "$why" && "$mark" == 1 ]]; then why="marked with ws1 keep"
+		elif [[ -z "$why" && "$busy" == 1 ]]; then why="agent running"
 		elif [[ -z "$why" && "$fresh" == 1 ]] && ((!force)); then why="synced less than 10 minutes ago"
 		elif [[ -z "$why" && "$ch" == 1 ]] && ((!force)); then
 			lp=$(local_path "$d")
@@ -347,6 +366,8 @@ clean() {
 case "${1:-}" in
 	load) load ;;
 	clean) shift; clean "$@" ;;
+	keep) keep keep ;;
+	unkeep) keep unkeep ;;
 	run) shift; run "$@" ;;
 	wait) shift; wait_for "$@" ;;
 	result) shift; result "$@" ;;
