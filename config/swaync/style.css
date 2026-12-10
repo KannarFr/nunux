@@ -1,0 +1,7 @@
+/* swaync loads its default theme (/etc/xdg/swaync/style.css) first, then this
+   file. The bottom margin keeps the popups above the footer of Claude Code
+   (prompt box + status line + tmux bar) in a germinal at DejaVu Sans Mono 8.5
+   on the laptop; it applies on every host and output. */
+.floating-notifications {
+  margin-bottom: 130px;
+}

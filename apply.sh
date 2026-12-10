@@ -69,6 +69,7 @@ MAP=(
   "config/kanshi/config    $HOME/.config/kanshi/config"
   "config/swaylock/config  $HOME/.config/swaylock/config"
   "config/swaync/config.json  $HOME/.config/swaync/config.json"
+  "config/swaync/style.css  $HOME/.config/swaync/style.css"
   "config/waybar           $HOME/.config/waybar"
   "config/starship.toml    $HOME/.config/starship.toml"
   "config/htop/htoprc      $HOME/.config/htop/htoprc"

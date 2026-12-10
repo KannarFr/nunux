@@ -27,6 +27,7 @@ Two repo regions: home dotfiles keep their bare names at the repo root, and ever
 | `config/kanshi/config` | `~/.config/kanshi/config` |
 | `config/swaylock/config` | `~/.config/swaylock/config` |
 | `config/swaync/config.json` | `~/.config/swaync/config.json` |
+| `config/swaync/style.css` | `~/.config/swaync/style.css` (popups above the Claude Code footer) |
 | `config/waybar/` | `~/.config/waybar` |
 | `config/starship.toml` | `~/.config/starship.toml` |
 | `config/htop/htoprc` | `~/.config/htop/htoprc` |
