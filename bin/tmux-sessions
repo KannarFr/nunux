@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Save tmux's windows and the Claude session in each pane; restore both after a reboot.
+
+  tmux-sessions save      snapshot to ~/.local/state/tmux-sessions/snapshot.json
+  tmux-sessions show      print what restore would do
+  tmux-sessions restore   rebuild the windows, panes and layouts in the current tmux
+                          session, and run `aisub resume <id> --project <dir>` in
+                          each pane that held a Claude session
+
+Each pane's Claude session id is read from ~/.claude/sessions/<claude pid>.json
+(the live id: a session renamed since its launch has a new one). restore runs
+from a fresh tmux (germinal's `tmux new -As0`): its own window is moved out of
+the way and closed at the end (--keep to keep it).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path.home() / ".local/state/tmux-sessions"
+SNAP = Path(os.environ.get("TMUX_SESSIONS_SNAP", STATE / "snapshot.json"))
+
+
+def tmux(*args):
+    return subprocess.run(["tmux", *args], check=True, capture_output=True, text=True).stdout
+
+
+def process_table():
+    children = {}
+    comm = {}
+    for line in subprocess.run(["ps", "-e", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, name = line.split(None, 2)
+        children.setdefault(int(ppid), []).append(int(pid))
+        comm[int(pid)] = name.strip()
+    return children, comm
+
+
+def find_descendant(pid, name, children, comm):
+    todo = [pid]
+    while todo:
+        p = todo.pop(0)
+        if comm.get(p) == name:
+            return p
+        todo.extend(children.get(p, []))
+    return None
+
+
+def argv(pid):
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:-1]
+    except OSError:
+        return []
+
+
+def save():
+    children, comm = process_table()
+    sessions = {}
+    fmt = "#{session_name}\t#{window_index}\t#{window_name}\t#{window_layout}\t#{window_active}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{pane_active}"
+    for line in tmux("list-panes", "-a", "-F", fmt).splitlines():
+        s, wi, wn, layout, wact, pi, ppid, path, pact = line.split("\t")
+        win = sessions.setdefault(s, {}).setdefault(int(wi), {"name": wn, "layout": layout, "active": wact == "1", "panes": []})
+        pane = {"index": int(pi), "cwd": path, "active": pact == "1"}
+        cpid = find_descendant(int(ppid), "claude", children, comm)
+        if cpid:
+            meta = Path.home() / f".claude/sessions/{cpid}.json"
+            if meta.exists():
+                m = json.loads(meta.read_text())
+                pane.update(claude_session=m["sessionId"], cwd=m.get("cwd", path), title=m.get("name"))
+            apid = find_descendant(int(ppid), "aisub", children, comm)
+            pane["aisub_argv"] = argv(apid) if apid else None
+            pane["claude_argv"] = argv(cpid)
+        win["panes"].append(pane)
+    out = {"saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "sessions": {
+        s: [dict(index=i, **w) for i, w in sorted(ws.items())] for s, ws in sessions.items()}}
+    STATE.mkdir(parents=True, exist_ok=True)
+    if SNAP.exists():
+        SNAP.replace(STATE / "snapshot.prev.json")
+    SNAP.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    show(out)
+    print(f"\nsaved to {SNAP}")
+
+
+def resume_cmd(p):
+    if p.get("claude_session"):
+        return f"aisub resume {p['claude_session']} --project {p['cwd']}"
+    return None
+
+
+def show(snap=None):
+    snap = snap or json.loads(SNAP.read_text())
+    print(f"snapshot of {snap['saved_at']}")
+    for s, wins in snap["sessions"].items():
+        for w in wins:
+            print(f"  {s}:{w['index']}  {w['name']}  ({len(w['panes'])} panes)")
+            for p in w["panes"]:
+                what = resume_cmd(p) or "(shell)"
+                print(f"      .{p['index']}  {p['cwd']}\n          {what}  {p.get('title') or ''}")
+
+
+def restore(keep):
+    if not os.environ.get("TMUX"):
+        sys.exit("run it inside tmux (germinal's session)")
+    snap = json.loads(SNAP.read_text())
+    here = tmux("display", "-p", "#{session_name}").strip()
+    wins = snap["sessions"].get(here) or next(iter(snap["sessions"].values()))
+    me = tmux("display", "-p", "#{window_id}").strip()
+    existing = {int(x) for x in tmux("list-windows", "-F", "#{window_index}").split()}
+    wanted = {w["index"] for w in wins}
+    if (existing - {int(tmux("display", "-p", "#{window_index}"))}) & wanted:
+        sys.exit(f"windows {sorted(existing & wanted)} already exist in session {here}: restore into a fresh tmux")
+    tmux("move-window", "-s", me, "-t", f"{here}:999")
+    active = None
+    for w in wins:
+        t = f"{here}:{w['index']}"
+        panes = sorted(w["panes"], key=lambda p: p["index"])
+        tmux("new-window", "-d", "-t", t, "-c", panes[0]["cwd"])
+        for p in panes[1:]:
+            tmux("split-window", "-d", "-t", t, "-c", p["cwd"])
+            tmux("select-layout", "-t", t, "tiled")
+        tmux("select-layout", "-t", t, w["layout"])
+        ids = tmux("list-panes", "-t", t, "-F", "#{pane_id}").split()
+        for pid, p in zip(ids, panes):
+            cmd = resume_cmd(p)
+            if cmd:
+                tmux("send-keys", "-t", pid, cmd, "Enter")
+            if p["active"]:
+                tmux("select-pane", "-t", pid)
+        if w["active"]:
+            active = t
+        print(f"  {t} {w['name']}: {len(panes)} panes")
+    if active:
+        tmux("select-window", "-t", active)
+    if not keep:
+        tmux("kill-window", "-t", me)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "show"
+    if cmd == "save":
+        save()
+    elif cmd == "show":
+        show()
+    elif cmd == "restore":
+        restore("--keep" in sys.argv)
+    else:
+        sys.exit(__doc__)
