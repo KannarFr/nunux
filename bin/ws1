@@ -334,7 +334,7 @@ clean() {
 	# window where the copy has no agent yet: another session's clean must not take it)
 	# <TAB> 1 if marked with ws1 keep
 	local copies
-	copies=$(u "running=\$(cd $RUNS 2>/dev/null && for d in */; do d=\${d%/}; [ -f \$d/rc ] || cat \$d/dir; done)
+	copies=$(u "running=\$(cd $RUNS 2>/dev/null && for d in */; do d=\${d%/}; [ -f \$d/dir ] || continue; [ -f \$d/rc ] || cat \$d/dir; done)
 		find $RHOME -name .ws1-manifest -not -path '*/target/*' -not -path '*/node_modules/*' 2>/dev/null \
 		| awk '{ print gsub(\"/\", \"/\"), \$0 }' | sort -rn | cut -d' ' -f2- | while read -r m; do
 			d=\${m%/.ws1-manifest}
