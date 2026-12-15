@@ -83,7 +83,7 @@ You share this VM (32 cores, 62 GB) with other agents; how many depends on how l
 - Before a heavy command, if "full avg10" in /proc/pressure/memory is above 10, wait a minute and check again instead of adding load.'
 
 TMP=$(mktemp)
-trap 'rm -f "$TMP"' EXIT
+trap 'rm -f "$TMP" "$TMP".*' EXIT
 
 # Remote: is run $1's tmux session alive (socket ws1, or the default one of older runs)?
 HAS='has() { tmux -L ws1 has-session -t "ws1-$1" 2>/dev/null || tmux has-session -t "ws1-$1" 2>/dev/null; };'
@@ -260,8 +260,17 @@ sync() {
 	(cd "$LOCAL_TOP" && git ls-files -co --exclude-standard -z \
 		| grep -zvxFf <(git ls-files -v -z | sed -zn 's/^S //p' | tr '\0' '\n'; echo .ws1-manifest) \
 		| while IFS= read -r -d '' f; do [[ -e "$f" || -L "$f" ]] && printf '%s\0' "$f"; done >"$TMP")
-	u "mkdir -p $q && cd $q && cat >.ws1-manifest.new" <"$TMP"
-	(cd "$LOCAL_TOP" && tar --null -T "$TMP" -cz) | u "cd $q && tar xz &&
+	# Incremental: both sides stat the list (size, mtime, mode; NUL records) and only
+	# the files whose record differs travel. `tar xp` keeps mtime and mode, so an
+	# untouched file matches next time; one an agent edited there differs and is
+	# overwritten, as before.
+	local stats=$TMP.stats
+	u "mkdir -p $q && cd $q && cat >.ws1-manifest.new &&
+		xargs -0 -r stat --printf '%s %Y %a %n\0' <.ws1-manifest.new 2>/dev/null | LC_ALL=C sort -z" <"$TMP" >"$stats"
+	(cd "$LOCAL_TOP" && xargs -0 -r stat --printf '%s %Y %a %n\0' <"$TMP" | LC_ALL=C sort -z \
+		| LC_ALL=C comm -z -23 - "$stats" | sed -z 's/^[0-9]* [0-9]* [0-7]* //') >"$stats.send"
+	echo "ws1: sending $(tr -cd '\0' <"$stats.send" | wc -c) changed of $(tr -cd '\0' <"$TMP" | wc -c) files" >&2
+	(cd "$LOCAL_TOP" && tar --null -T "$stats.send" -cz) | u "cd $q && tar xzp &&
 		{ [ ! -f .ws1-manifest ] || sort -z .ws1-manifest | comm -z -23 - <(sort -z .ws1-manifest.new) | xargs -0 -r rm -f; } &&
 		mv .ws1-manifest.new .ws1-manifest &&
 		{ [ -d .git ] || { git init -q && echo .ws1-manifest >>.git/info/exclude; }; } &&

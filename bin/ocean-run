@@ -80,9 +80,19 @@ ensure_slice() {
 
 sync() {
 	need_repo
-	ssh ocean "mkdir -p ~/$(printf %q "$remote")"
-	(cd "$top" && git ls-files -co --exclude-standard -z | tar --null -T - -czf - 2>/dev/null) |
-		ssh ocean "tar -xzf - -C ~/$(printf %q "$remote")"
+	# Incremental, as in bin/ws1: both sides stat the list (size, mtime, mode; NUL records) and only
+	# the files whose record differs travel; `tar -p` keeps mtime and mode, so untouched files match.
+	local q list send
+	q="~/$(printf %q "$remote")" list=$(mktemp) send=$(mktemp)
+	(cd "$top" && git ls-files -co --exclude-standard -z |
+		while IFS= read -r -d '' f; do [[ -e "$f" || -L "$f" ]] && printf '%s\0' "$f"; done) >"$list"
+	ssh ocean "mkdir -p $q && cd $q && xargs -0 -r stat --printf '%s %Y %a %n\0' 2>/dev/null | LC_ALL=C sort -z" \
+		<"$list" >"$send"
+	(cd "$top" && xargs -0 -r stat --printf '%s %Y %a %n\0' <"$list" | LC_ALL=C sort -z |
+		LC_ALL=C comm -z -23 - "$send" | sed -z 's/^[0-9]* [0-9]* [0-7]* //') >"$send.files"
+	echo "ocean-run: sending $(tr -cd '\0' <"$send.files" | wc -c) changed of $(tr -cd '\0' <"$list" | wc -c) files" >&2
+	(cd "$top" && tar --null -T "$send.files" -czf -) | ssh ocean "tar -xzpf - -C $q"
+	rm -f "$list" "$send" "$send.files"
 	prune_targets
 }
 
