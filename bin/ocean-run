@@ -135,6 +135,15 @@ n=$(nproc)
 psi=$(sed -n 's/^full avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/memory)
 cur=$(systemctl --user show -P MemoryCurrent "$slice" 2>/dev/null)
 [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+# MemoryCurrent counts the page cache finished agents leave behind (sources, target/ dirs): 12G of it
+# with no task in the slice kept ocean "busy" on 2026-12-17. The kernel reclaims it on demand, so only
+# what cannot be dropped counts: the current usage minus the file cache, shared memory added back.
+cg=$(systemctl --user show -P ControlGroup "$slice" 2>/dev/null)
+st=/sys/fs/cgroup$cg/memory.stat
+if [[ -n "$cg" && -r "$st" ]]; then
+	cache=$(awk '$1=="active_file"||$1=="inactive_file"{c+=$2} $1=="shmem"{s=$2} END{print c-s}' "$st")
+	[[ "$cache" =~ ^[0-9]+$ ]] && (( cache < cur )) && cur=$((cur - cache))
+fi
 agents=$(systemctl --user list-units --state=active,activating --no-legend 'ocean-agent-*' | grep -c .)
 recent=$(find ~/.ocean/runs -mindepth 2 -maxdepth 2 -name admitted -mmin -2 | grep -c .)
 status=$(awk -v l="$l1" -v n="$n" -v c="$cur" -v p="$psi" -v a="$agents" -v r="$recent" \
