@@ -1,0 +1,9 @@
+[Unit]
+Description=snapshot tmux windows and their Claude sessions every 5 min
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

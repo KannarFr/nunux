@@ -2,6 +2,12 @@
 """Save tmux's windows and the Claude session in each pane; restore both after a reboot.
 
   tmux-sessions save      snapshot to ~/.local/state/tmux-sessions/snapshot.json
+  tmux-sessions save --auto
+                          the same, quiet, for tmux-sessions-save.timer (every 5 min):
+                          no tmux server is not an error, and a snapshot from an
+                          earlier boot is kept while the current tmux holds fewer
+                          Claude panes than it (a fresh germinal after a crash,
+                          before `restore`), so the timer never overwrites it
   tmux-sessions show      print what restore would do
   tmux-sessions restore   rebuild the windows, panes and layouts in the current tmux
                           session, and run `aisub resume <id> --project <dir>` in
@@ -54,7 +60,20 @@ def argv(pid):
         return []
 
 
-def save():
+def claude_panes(snap):
+    return sum(1 for ws in snap["sessions"].values() for w in ws for p in w["panes"] if p.get("claude_session"))
+
+
+def boot_time():
+    for line in Path("/proc/stat").read_text().splitlines():
+        if line.startswith("btime "):
+            return int(line.split()[1])
+    return 0
+
+
+def save(auto=False):
+    if auto and subprocess.run(["tmux", "has-session"], capture_output=True).returncode != 0:
+        return
     children, comm = process_table()
     sessions = {}
     fmt = "#{session_name}\t#{window_index}\t#{window_name}\t#{window_layout}\t#{window_active}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{pane_active}"
@@ -75,9 +94,16 @@ def save():
     out = {"saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "sessions": {
         s: [dict(index=i, **w) for i, w in sorted(ws.items())] for s, ws in sessions.items()}}
     STATE.mkdir(parents=True, exist_ok=True)
+    if auto and SNAP.exists():
+        old = json.loads(SNAP.read_text())
+        old_t = time.mktime(time.strptime(old["saved_at"][:19], "%Y-%m-%dT%H:%M:%S"))
+        if old_t < boot_time() and claude_panes(out) < claude_panes(old):
+            return
     if SNAP.exists():
         SNAP.replace(STATE / "snapshot.prev.json")
     SNAP.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    if auto:
+        return
     show(out)
     print(f"\nsaved to {SNAP}")
 
@@ -139,7 +165,7 @@ def restore(keep):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "show"
     if cmd == "save":
-        save()
+        save("--auto" in sys.argv)
     elif cmd == "show":
         show()
     elif cmd == "restore":

@@ -1,0 +1,7 @@
+[Unit]
+Description=snapshot tmux windows and their Claude sessions (bin/tmux-sessions)
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=%h/git/kannar/nunux/bin/tmux-sessions save --auto

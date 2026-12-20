@@ -93,6 +93,8 @@ MAP=(
   "config/systemd/user/mail-archive.timer     $HOME/.config/systemd/user/mail-archive.timer"
   "config/systemd/user/gitlab-mail-hourly.service  $HOME/.config/systemd/user/gitlab-mail-hourly.service"
   "config/systemd/user/gitlab-mail-hourly.timer    $HOME/.config/systemd/user/gitlab-mail-hourly.timer"
+  "config/systemd/user/tmux-sessions-save.service  $HOME/.config/systemd/user/tmux-sessions-save.service"
+  "config/systemd/user/tmux-sessions-save.timer    $HOME/.config/systemd/user/tmux-sessions-save.timer"
   "claude/statusline.sh    $HOME/.claude/statusline.sh"
   "claude/settings.json    $HOME/.claude/settings.json"
   "claude/WS1.md           $HOME/.claude/WS1.md"
